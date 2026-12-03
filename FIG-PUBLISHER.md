@@ -4,7 +4,7 @@
 
 Git에서 이 문서의 Raw를 열고 전체를 복사한 뒤, 사내 프로젝트 루트에 FIG-PUBLISHER.md로 저장한다. Claude Code에서 아래 요청을 실행한다. 각 파일을 직접 만들려면 해당 경로 아래 코드 블록만 복사한다.
 
-> FIG-PUBLISHER.md를 읽고 아래의 파일 경로 5개에 각 코드 블록을 원문 그대로 저장해 줘. 동명 파일이 있으면 차이를 확인하고 기존 수정사항을 보존해 줘. 두 mjs 파일을 node --check로 검사하고 Node 버전을 알려줘. 그 뒤 실제 .fig 파일로 /inspect-fig부터 시작할 수 있게 해 줘.
+> FIG-PUBLISHER.md를 읽고 아래의 파일 경로 6개에 각 코드 블록을 원문 그대로 저장해 줘. 동명 파일이 있으면 차이를 확인하고 기존 수정사항을 보존해 줘. Node 버전을 확인하고 node .claude/skills/inspect-fig/self-test.mjs 를 실행해 결과를 알려줘. 그 뒤 실제 .fig 파일로 /inspect-fig부터 시작할 수 있게 해 줘.
 
 ## 실행 환경
 
@@ -29,6 +29,22 @@ Git에서 이 문서의 Raw를 열고 전체를 복사한 뒤, 사내 프로젝�
     미해결 항목은 추출기 지원 문제, 디자인 정보 누락, 공통 컴포넌트 미발견으로 나눠 내가 답할 질문만 남겨줘.
 
 파일명·프레임명·실제 기준 경로는 사내 값으로 바꾼다. 매핑이 확인되면 /publish-screen을 실행한다.
+
+## 첫 화면 리허설
+
+| 순서 | 실제로 확인할 증거 | 막히면 진행할 일 |
+|---|---|---|
+| 설치 확인 | 아래 자체 검사에서 PASS. 네트워크·프로젝트 의존성 불필요 | 실패한 검사, Node 버전, 실행 위치를 기록한다. CLI에 스킬이 안 보이면 먼저 Node 명령으로 추출을 확인한다. |
+| 시안 확인 | report.html에서 선택 프레임 ID, 조회 라벨 한 개와 부모 노드, 툴팁 대상을 확인 | 레이어 이름이 같으면 ID를 쓴다. 숨김 상태나 인스턴스 상속으로 원문이 없으면 어떤 노드에 값이 빠졌는지 기록한다. |
+| 템플릿 대조 | 기준 페이지 진입점 → 공통 폼 호출 → 필드 렌더러의 실제 파일과 심볼 | 기준 경로가 다르면 정확한 경로만 질문한다. 시안에 없는 AAA001 업무 필드는 가져오지 않는다. |
+| 화면 생성 | 페이지가 열리는 실제 URL 또는 기존 프로젝트의 프리뷰 경로 | 대상 폴더만 만들어서 접근할 수 없다면 저장소의 자동 라우팅·화면 등록 방식을 확인하고 필요한 등록 파일을 보고한다. |
+| 화면 검수 | 원본 프레임 폭에서 라벨·행 배치·컨트롤 종류·툴팁 대상/문구, 차트 자리, 기본 그리드 상태를 확인 | 빌드만 성공했으면 브라우저 항목은 미확인으로 둔다. 실패한 항목의 노드 ID와 구현 파일을 함께 기록한다. |
+
+우선 화면 생성 없이 검토만 하려면 다음처럼 호출한다.
+
+    /publish-screen "design/주문관리.fig" "주문 목록" "src/pages/XX/YY/AAA002" --review-only
+
+실제 작업에서는 파일명과 대상 경로를 바꾼다. 같은 호출에서 마지막 옵션을 빼면 구현과 검수를 진행한다.
 
 ## 지원 범위
 
@@ -190,8 +206,13 @@ export function readFig(input) {
     }
     return z.inflateRawSync(data, {maxOutputLength:limit});
   }
-  const defs = readSchema(chunk());
-  return {message:decode(chunk(), defs), thumbnail:files['thumbnail.png'], version:b.readUInt32LE(8)};
+  function stage(label, action) {
+    try { return action(); } catch (error) { throw Error(label + ': ' + error.message); }
+  }
+  const schemaBytes = stage('스키마 압축 해제', chunk);
+  const defs = stage('Kiwi 스키마 읽기', () => readSchema(schemaBytes));
+  const messageBytes = stage('디자인 데이터 압축 해제', chunk);
+  return {message:stage('Kiwi 노드 읽기', () => decode(messageBytes, defs)), thumbnail:files['thumbnail.png'], version:b.readUInt32LE(8)};
 }
 ~~~~
 
@@ -229,7 +250,8 @@ function run() {
   const frames = [...nodes.values()].filter(n => n.type === 'FRAME' || n.type === 'SECTION');
   const index = frames.map(n => ({id:key(n.guid), name:n.name, parent:nodes.get(key(n.parentIndex?.guid))?.name, size:n.size}));
   if (!frame) { console.log(json(index)); return; }
-  const matches = frames.filter(n => key(n.guid) === frame || n.name === frame);
+  const byId = frames.find(n => key(n.guid) === frame);
+  const matches = byId ? [byId] : frames.filter(n => n.name === frame);
   if (matches.length !== 1) throw Error('프레임 선택 결과 ' + matches.length + '개. 목록에서 고유 ID를 선택하세요. ' + matches.map(n => key(n.guid)).join(', '));
   const root = matches[0];
   const rows = [], seen = new Set();
@@ -245,7 +267,17 @@ function run() {
     rows.push(row);
     for (const c of children.get(id) ?? []) visit(c,id,hidden);
   }
-  visit(root,null,false);
+  let ancestor = nodes.get(key(root.parentIndex?.guid));
+  const ancestors = new Set();
+  let hiddenAncestor = false;
+  while (ancestor) {
+    const id = key(ancestor.guid);
+    if (ancestors.has(id)) throw Error('프레임 상위 레이어 순환: ' + id);
+    ancestors.add(id);
+    hiddenAncestor ||= ancestor.visible === false;
+    ancestor = nodes.get(key(ancestor.parentIndex?.guid));
+  }
+  visit(root,null,hiddenAncestor);
   const dir = path.resolve(outRoot, hash.slice(0,16), key(root.guid).replace(':','-'));
   fs.mkdirSync(dir,{recursive:true});
   const data = {source:path.basename(file),sha256:hash,version,frame:key(root.guid),rows};
@@ -305,6 +337,10 @@ disable-model-invocation: true
 
 입력은 $ARGUMENTS 이다. 프로젝트 루트 기준으로 실행한다. 기준 폴더는 src/pages/XX/YY/AAA001이다. 실제 설치 위치의 경로 별칭은 사용자가 지정한 경우에만 바꾼다.
 
+## 검토 모드
+
+마지막 인수에 --review-only가 있으면 아래 구현 전 절차와 검수표 초안까지만 수행한다. 추출 산출물은 .fig-inspect에 기록하고 대상 페이지와 매핑 파일은 수정하지 않는다. 출력에는 바로 실행할 실제 생성 명령을 적는다.
+
 ## 구현 전
 
 1. 입력 .fig와 프레임을 ../inspect-fig/inspect.mjs로 다시 읽고 반환된 frame.json을 사용한다. 추출 실패·프레임 중복이면 해당 문제를 먼저 해소한다.
@@ -321,7 +357,71 @@ disable-model-invocation: true
 - 그리드가 있으면 확인된 프로젝트 기본 그리드 예제를 사용한다. 업무 컬럼·이벤트·데이터 호출은 생략한다. 기본 예제가 불명확하면 개별 구현하지 말고 항목을 표시한다.
 - 요청된 대상 폴더에만 구현한다. 원본·공통 소스는 보존한다.
 
+## 화면을 여는 경로
+
+기준 페이지의 라우팅이나 화면 등록 구조를 조사한다. 새 페이지가 자동 등록되면 확인할 URL과 필요한 경로 인수를 제시한다. 별도의 공통 등록 파일 수정이 필요하면 정확한 파일과 최소 변경을 알리고 대상 폴더 밖 수정 여부를 묻는다. 요청에 없는 신규 라우터·메뉴·앱을 생성하지 않는다.
+
 ## 완료 검사
 
+다음 표를 **실제 시안에 있는 요소마다** 채운다. 없는 영역은 해당 없음으로 둔다. 확인 가능한 기준 폭에서 직접 본 경우에만 브라우저 확인으로 기록한다.
+
+| 원본 노드 ID·표시값 | 기준 소스·심볼 | 대상 파일·렌더 위치 | 검사 항목 | 결과·미확인 이유 |
+|---|---|---|---|---|
+| 조회조건 필드별 | 실제 필드 예제 | 실제 필드 선언과 렌더러 | 라벨·행/열·종류·초깃값 | |
+| 툴팁별 | 옵션 또는 슬롯 사용 예 | 라벨/아이콘 연결부 | 올바른 대상에서 열림·원문·닫힘 | |
+| 차트 | 영역 배치 | 자리 표시 영역 | 제목·높이·위치 | |
+| 그리드 | 프로젝트 기본 그리드 예 | 그리드 호출 | 기본 상태·업무 컬럼 및 요청 미추가 | |
+
+기준 페이지와 공통 소스에 작업 전부터 있던 사용자 변경은 보존한다. 최종 보고에는 실행한 빌드 명령과 결과, 실제로 열어본 주소, 사용자가 확인할 미해결 항목을 포함한다.
+
 변경된 대상 파일을 다시 읽고 매핑표에 실제 렌더 위치를 채운다. 래퍼와 필드 배열은 렌더러까지 추적한다. 공통 컴포넌트 누락, HTML 대체, 업무 로직 유입이 있으면 고친다. git diff와 새 파일을 함께 확인한다. 기존 빌드·타입 검사 중 해당 프로젝트에서 실행 가능한 검사를 수행한다. 브라우저 확인이 가능하면 행 배치와 툴팁 연결을 확인한다. 완료·미확인·검사 실패를 구분해 보고한다.
+~~~~
+
+## .claude/skills/inspect-fig/self-test.mjs
+
+~~~~javascript
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+
+const cli = fileURLToPath(new URL('./inspect.mjs', import.meta.url));
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'fig-inspect-test-'));
+function invoke(...args) {
+  const r = spawnSync(process.execPath, [cli, ...args], {cwd:temp, encoding:'utf8'});
+  if (r.error) throw r.error;
+  return r;
+}
+// 직접 만든 최소 샘플. 동일 이름 프레임 2개와 한글 라벨 1개.
+const cases = [
+  ['zip-zstd', 'UEsDBBQAAAAIAB0ThF2m/ebJ3QAAANgAAAAKAAAAY2FudmFzLmZpZwHYACf/ZmlnLWtpd2lkAAAAeAAAAC2MQQrCMBBF/8RGhR7LgGShuNADDMmQFmpSMhHi7aXq6r+3eN9eRJWTwFAuUU4T5yQKQ3QtUWBses0RAyjzUzDCtPe67W7lKrn5HKVjj6FJb44b4wh7fngHMiqqc8ne4QAsJfDyw9u3BNH/Gnfpm4aJK4cmVTECH0wAAAAotS/9IE8dAgCUAwEDAQABAuyjvOusuAADRlJBTUUAAAEAAgJsYWJlbAADVEVYVAAEAAEF7J28IDx0ZXN0PgAAAQADAAIAXKEaMyg9UEsBAhQAFAAAAAgAHROEXab95sndAAAA2AAAAAoAAAAAAAAAAAAAAAAAAAAAAGNhbnZhcy5maWdQSwUGAAAAAAEAAQA4AAAABQEAAAAA'],
+  ['raw-deflate', 'ZmlnLWtpd2lkAAAAeAAAAC2MQQrCMBBF/8RGhR7LgGShuNADDMmQFmpSMhHi7aXq6r+3eN9eRJWTwFAuUU4T5yQKQ3QtUWBses0RAyjzUzDCtPe67W7lKrn5HKVjj6FJb44b4wh7fngHMiqqc8ne4QAsJfDyw9u3BNH/Gnfpm4aJK4cmVTECHz4AAABjZGZkYGR6s3jP6zU7GJjdghx9XRkYGBmYmHISk1JzGJhDXCNCGFgYGFkhSt7M3aNgU5JaXGIHUsWMrpEBAA==']
+];
+try {
+  for (const [name, base64] of cases) {
+    const file = path.join(temp, name + '.fig');
+    fs.writeFileSync(file, Buffer.from(base64, 'base64'));
+    const list = invoke(file);
+    assert.equal(list.status, 0, list.stderr);
+    assert.equal(JSON.parse(list.stdout).length, 2);
+    assert.equal(invoke(file, '주문').status, 1);
+    const frame = invoke(file, '0:1');
+    assert.equal(frame.status, 0, frame.stderr);
+    const dir = frame.stdout.trim();
+    const data = JSON.parse(fs.readFileSync(path.join(dir, 'frame.json'), 'utf8'));
+    assert.equal(data.frame, '0:1');
+    assert.equal(data.rows[1].parent, '0:1');
+    assert.equal(data.rows[1].text, '주문일 <test>');
+    assert.ok(fs.readFileSync(path.join(dir, 'report.html'), 'utf8').includes('&lt;test&gt;'));
+    console.log('PASS ' + name + ' — 목록·중복 이름·ID 선택·한글·HTML');
+  }
+  const invalid = path.join(temp, 'invalid.fig');
+  fs.writeFileSync(invalid, 'invalid');
+  assert.equal(invoke(invalid).status, 1);
+  console.log('PASS 지원하지 않는 형식 거부');
+} finally {
+  fs.rmSync(temp, {recursive:true,force:true});
+}
 ~~~~
