@@ -10,6 +10,19 @@ Git에서 이 문서의 Raw를 열고 전체를 복사한 뒤, 사내 프로젝�
 
 기존 동명 스킬이 있다면 내용을 비교한 뒤 병합한다. 프로젝트 루트에서 Claude Code를 연다. Node.js 22.22.1을 그대로 사용할 수 있다. Node 22 계열은 22.15.0부터 내장 Zstandard API를 제공한다. 추출기는 내장 모듈만 사용한다.
 
+## 화면별 폴더 사용
+
+프로젝트 루트 기준으로 화면마다 폴더 하나를 둔다. 예시 구성은 다음과 같다.
+
+    design/AAA002/주문관리.fig
+    design/AAA002/screen.png
+    design/AAA002/tooltip-주문일.png
+
+    /inspect-fig "design/AAA002"
+    /publish-screen "design/AAA002" "주문 목록" "src/pages/XX/YY/AAA002" --review-only
+
+폴더 바로 아래의 파일만 사용한다. screen.png는 위 명령에서 지정한 프레임의 전체 시안, tooltip-*.png는 해당 화면의 툴팁 열린 상태라는 이름 규칙이다. PNG는 선택 사항이다. 다른 이름의 PNG는 후보로 보여주고 용도가 확실한 것만 사용한다. 이미지 입력을 지원하지 않는 환경에서는 퍼블리셔가 직접 비교한다.
+
 ## 사용 예시
 
     /inspect-fig "design/주문관리.fig"
@@ -228,8 +241,21 @@ const key = g => g && Number.isInteger(g.sessionID) && Number.isInteger(g.localI
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const json = v => JSON.stringify(v, null, 2);
 function run() {
-  const [file, frame, outRoot = '.fig-inspect'] = process.argv.slice(2);
-  if (!file) throw Error('사용법: node inspect.mjs <파일.fig> [프레임 ID 또는 이름] [출력 루트]');
+  const [source, frame, outRoot = '.fig-inspect'] = process.argv.slice(2);
+  if (!source) throw Error('사용법: node inspect.mjs <파일.fig> [프레임 ID 또는 이름] [출력 루트]');
+  let file = source;
+  let references;
+  if (fs.statSync(source).isDirectory()) {
+    const names = fs.readdirSync(source, {withFileTypes:true})
+      .filter(entry => entry.isFile()).map(entry => entry.name).sort();
+    const designs = names.filter(name => /\.fig$/i.test(name));
+    if (designs.length !== 1) throw Error('화면 폴더에 .fig 한 개가 필요합니다. 발견: ' + designs.length + ' ' + designs.join(', '));
+    file = path.join(source, designs[0]);
+    references = names.filter(name => /\.png$/i.test(name)).map(name => ({
+      path:path.relative(process.cwd(),path.join(source,name)),
+      role:/^screen\.png$/i.test(name) ? 'screen' : /^tooltip-.+\.png$/i.test(name) ? 'tooltip' : 'candidate'
+    }));
+  }
   const input = fs.readFileSync(file);
   const hash = createHash('sha256').update(input).digest('hex');
   const {message,thumbnail,version} = readFig(input);
@@ -249,7 +275,7 @@ function run() {
   }
   const frames = [...nodes.values()].filter(n => n.type === 'FRAME' || n.type === 'SECTION');
   const index = frames.map(n => ({id:key(n.guid), name:n.name, parent:nodes.get(key(n.parentIndex?.guid))?.name, size:n.size}));
-  if (!frame) { console.log(json(index)); return; }
+  if (!frame) { console.log(json(references ? {frames:index,references} : index)); return; }
   const byId = frames.find(n => key(n.guid) === frame);
   const matches = byId ? [byId] : frames.filter(n => n.name === frame);
   if (matches.length !== 1) throw Error('프레임 선택 결과 ' + matches.length + '개. 목록에서 고유 ID를 선택하세요. ' + matches.map(n => key(n.guid)).join(', '));
@@ -280,7 +306,7 @@ function run() {
   visit(root,null,hiddenAncestor);
   const dir = path.resolve(outRoot, hash.slice(0,16), key(root.guid).replace(':','-'));
   fs.mkdirSync(dir,{recursive:true});
-  const data = {source:path.basename(file),sha256:hash,version,frame:key(root.guid),rows};
+  const data = {source:path.basename(file),sha256:hash,version,frame:key(root.guid),references,rows};
   fs.writeFileSync(path.join(dir,'frame.json'),json(data));
   const img = thumbnail?.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'));
   if (img) fs.writeFileSync(path.join(dir,'thumbnail.png'),thumbnail);
@@ -299,11 +325,13 @@ try { run(); } catch (e) { console.error('추출 실패:',e.message); process.ex
 ---
 name: inspect-fig
 description: 로컬 .fig 파일에서 프레임을 고르고 원본 레이어와 공통 컴포넌트 매핑 후보를 확인한다.
-argument-hint: '"파일.fig" [프레임 ID 또는 이름]'
+argument-hint: '"화면 폴더 또는 파일.fig" [프레임 ID 또는 이름]'
 disable-model-invocation: true
 ---
 
 프로젝트 루트에서 실행한다. 입력은 $ARGUMENTS 이다. 경로와 프레임 이름은 각각 별도 인수로 인용한다.
+
+폴더 입력은 inspect.mjs에 폴더 경로를 그대로 넘긴다. frame.json의 references에서 screen과 tooltip 경로를 찾아 이미지 읽기 도구로 직접 열고 지정 프레임과 라벨을 대조한다. 후보 이름이나 화면 매칭이 모호하면 해당 PNG의 용도만 묻는다. 폴더에 .fig가 여러 개면 사용할 파일을 묻고, 선택한 파일 경로로 추출한 후 같은 폴더의 PNG 중 사용자가 지정 프레임에 연결한 것만 연다. PNG가 없거나 모델이 이미지를 볼 수 없으면 그 상태를 기록하고 .fig 기반 작업을 계속한다. PNG는 배치·툴팁 검토에 사용하고 공통 폼은 AAA001 실제 사용처에서 결정한다.
 
 1. node .claude/skills/inspect-fig/inspect.mjs "파일.fig" 로 프레임 목록을 읽는다. 프레임이 주어지면 같은 명령 뒤에 프레임을 한 인수로 추가한다. 이름이 겹치면 후보의 ID와 부모를 제시한다. 파일만 지정했고 후보가 하나면 바로 검사하고, 여러 화면이면 목록에서 고르게 한다.
 2. 성공 시 출력된 디렉터리의 report.html과 frame.json 경로를 알려준다. 파일 썸네일은 파일 전체 참고용이다. frame.json은 선택 프레임의 저장값이다. byte 배열은 크기만 보존한다. 숨겨진 요소와 심볼 오버라이드는 화면에 보이는 값과 다를 수 있다.
@@ -331,7 +359,7 @@ disable-model-invocation: true
 ---
 name: publish-screen
 description: 지정한 로컬 Figma 프레임을 AAA001 구조와 공통 폼으로 퍼블리싱한다.
-argument-hint: '"파일.fig" "프레임 ID 또는 이름" "대상 페이지 폴더"'
+argument-hint: '"화면 폴더 또는 파일.fig" "프레임 ID 또는 이름" "대상 페이지 폴더"'
 disable-model-invocation: true
 ---
 
@@ -342,6 +370,8 @@ disable-model-invocation: true
 마지막 인수에 --review-only가 있으면 아래 구현 전 절차와 검수표 초안까지만 수행한다. 추출 산출물은 .fig-inspect에 기록하고 대상 페이지와 매핑 파일은 수정하지 않는다. 출력에는 바로 실행할 실제 생성 명령을 적는다.
 
 ## 구현 전
+
+폴더 입력은 inspect.mjs에 폴더 경로를 그대로 넘긴다. frame.json의 references에서 screen과 tooltip 경로를 찾아 이미지 읽기 도구로 직접 열고 지정 프레임과 라벨을 대조한다. 후보 이름이나 화면 매칭이 모호하면 해당 PNG의 용도만 묻는다. 폴더에 .fig가 여러 개면 사용할 파일을 묻고, 선택한 파일 경로로 추출한 후 같은 폴더의 PNG 중 사용자가 지정 프레임에 연결한 것만 연다. PNG가 없거나 모델이 이미지를 볼 수 없으면 그 상태를 기록하고 .fig 기반 작업을 계속한다. PNG는 배치·툴팁 검토에 사용하고 공통 폼은 AAA001 실제 사용처에서 결정한다.
 
 1. 입력 .fig와 프레임을 ../inspect-fig/inspect.mjs로 다시 읽고 반환된 frame.json을 사용한다. 추출 실패·프레임 중복이면 해당 문제를 먼저 해소한다.
 2. 기준 폴더와 대상의 실제 경로를 확인한다. 기준과 대상이 같거나 상하위 관계이면 쓰지 않는다. 기준 폴더의 진입점, 폼 선언, 레이아웃, CSS와 공통 import를 직접 연다. 지정 경로가 없으면 실제 경로를 한 번 묻는다.
@@ -420,6 +450,18 @@ try {
     assert.ok(fs.readFileSync(path.join(dir, 'report.html'), 'utf8').includes('&lt;test&gt;'));
     console.log('PASS ' + name + ' — 목록·중복 이름·ID 선택·한글·HTML');
   }
+  const folder = path.join(temp, '주문 조회');
+  fs.mkdirSync(folder);
+  fs.copyFileSync(path.join(temp, 'zip-zstd.fig'), path.join(folder,'주문.fig'));
+  assert.deepEqual(JSON.parse(invoke(folder).stdout).references, []);
+  for (const name of ['screen.png','tooltip-주문일.PNG','기타.png']) fs.writeFileSync(path.join(folder,name),'');
+  const selected = invoke(folder,'0:1');
+  assert.equal(selected.status,0,selected.stderr);
+  const report = JSON.parse(fs.readFileSync(path.join(selected.stdout.trim(),'frame.json'),'utf8'));
+  assert.deepEqual(report.references.map(ref => ref.role).sort(),['candidate','screen','tooltip']);
+  fs.copyFileSync(path.join(folder,'주문.fig'), path.join(folder,'다른.fig'));
+  assert.equal(invoke(folder).status,1);
+  console.log('PASS 폴더 입력·PNG 없음·PNG 역할·복수 fig 감지');
   const invalid = path.join(temp, 'invalid.fig');
   fs.writeFileSync(invalid, 'invalid');
   assert.equal(invoke(invalid).status, 1);
