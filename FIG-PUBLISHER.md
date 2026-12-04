@@ -8,7 +8,7 @@ Git에서 이 문서의 Raw를 열고 전체를 복사한 뒤, 사내 프로젝�
 
 ## 실행 환경
 
-기존 동명 스킬이 있다면 내용을 비교한 뒤 병합한다. 프로젝트 루트에서 Claude Code를 연다. Node.js 24 이상이 필요하다. 추출기는 내장 모듈만 사용한다.
+기존 동명 스킬이 있다면 내용을 비교한 뒤 병합한다. 프로젝트 루트에서 Claude Code를 연다. Node.js 22.22.1을 그대로 사용할 수 있다. Node 22 계열은 22.15.0부터 내장 Zstandard API를 제공한다. 추출기는 내장 모듈만 사용한다.
 
 ## 사용 예시
 
@@ -201,7 +201,7 @@ export function readFig(input) {
     check(len > 0 && pos + len <= b.length, '손상된 Kiwi 청크');
     const data = b.subarray(pos, pos += len);
     if (data.readUInt32LE(0) === 0xfd2fb528) {
-      check(z.zstdDecompressSync, 'Zstandard 지원 Node.js 24 이상이 필요합니다.');
+      check(typeof z.zstdDecompressSync === 'function', '현재 실행 파일에서 zstdDecompressSync를 제공하지 않습니다: ' + process.version + ' / ' + process.execPath);
       return z.zstdDecompressSync(data, {maxOutputLength:limit});
     }
     return z.inflateRawSync(data, {maxOutputLength:limit});
@@ -387,7 +387,10 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
+import * as zlib from 'node:zlib';
+
 const cli = fileURLToPath(new URL('./inspect.mjs', import.meta.url));
+console.log('Node', process.version, process.execPath, 'zstdDecompressSync=' + typeof zlib.zstdDecompressSync);
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'fig-inspect-test-'));
 function invoke(...args) {
   const r = spawnSync(process.execPath, [cli, ...args], {cwd:temp, encoding:'utf8'});
@@ -404,11 +407,11 @@ try {
     const file = path.join(temp, name + '.fig');
     fs.writeFileSync(file, Buffer.from(base64, 'base64'));
     const list = invoke(file);
-    assert.equal(list.status, 0, list.stderr);
+    assert.equal(list.status, 0, name + ' 목록 검사: ' + list.stderr);
     assert.equal(JSON.parse(list.stdout).length, 2);
     assert.equal(invoke(file, '주문').status, 1);
     const frame = invoke(file, '0:1');
-    assert.equal(frame.status, 0, frame.stderr);
+    assert.equal(frame.status, 0, name + ' 프레임 검사: ' + frame.stderr);
     const dir = frame.stdout.trim();
     const data = JSON.parse(fs.readFileSync(path.join(dir, 'frame.json'), 'utf8'));
     assert.equal(data.frame, '0:1');
