@@ -1,0 +1,36 @@
+{
+  "url": "http://127.0.0.1:5173/",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "reference": "desktop.png",
+  "maxDiff": 0.01,
+  "steps": [],
+  "elements": [
+    {
+      "id": "H01",
+      "selector": ".page-heading h3",
+      "count": 1,
+      "text": "업무 조회"
+    },
+    {
+      "id": "R01",
+      "selector": ".result-grid__heading h5",
+      "count": 1,
+      "text": "조회 결과"
+    }
+  ],
+  "sections": [
+    {
+      "id": "results",
+      "selector": ".result-grid",
+      "reference": "results.png",
+      "maxDiff": 0.02
+    }
+  ],
+  "manual": [
+    "상세조회 펼침과 저장 모달",
+    "결과 표의 구분선과 잘림"
+  ]
+}
